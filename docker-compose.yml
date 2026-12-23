@@ -1,0 +1,36 @@
+# Runs the proofing tool and its database on one server.
+# 1. Copy .env.example to .env and fill in the values.
+# 2. docker compose up -d --build
+# 3. Open PUBLIC_URL and sign in with ADMIN_EMAIL / ADMIN_PASSWORD.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: proofing
+      POSTGRES_USER: proofing
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U proofing']
+      interval: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://proofing:${DB_PASSWORD}@db:5432/proofing
+    ports:
+      - '8080:8080'
+    volumes:
+      - files:/data
+
+volumes:
+  dbdata:
+  files:
