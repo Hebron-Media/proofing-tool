@@ -1,10 +1,11 @@
-# Runs the proofing tool and its database on one server.
-# 1. Copy .env.example to .env and fill in the values.
+# Runs the proofing tool and its database behind a host reverse proxy (e.g. /opt/proofing-tool).
+# 1. Copy .env.example to .env and fill in the values (set PUBLIC_URL=https://... and SECURE_COOKIES=true).
 # 2. docker compose up -d --build
-# 3. Open PUBLIC_URL and sign in with ADMIN_EMAIL / ADMIN_PASSWORD.
+# 3. Point your reverse proxy (Nginx/Caddy) at http://127.0.0.1:3090 (or set APP_PORT in .env).
 services:
   db:
-    image: postgres:16
+    image: postgres:16-alpine
+    container_name: proofing-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: proofing
@@ -13,12 +14,14 @@ services:
     volumes:
       - dbdata:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U proofing']
+      test: ['CMD-SHELL', 'pg_isready -U proofing -d proofing']
       interval: 5s
       retries: 10
 
   app:
     build: .
+    image: proofing-tool-app
+    container_name: proofing-app
     restart: unless-stopped
     depends_on:
       db:
@@ -27,9 +30,15 @@ services:
     environment:
       DATABASE_URL: postgres://proofing:${DB_PASSWORD}@db:5432/proofing
     ports:
-      - '8080:8080'
+      - '127.0.0.1:${APP_PORT:-3090}:8080'
     volumes:
-      - files:/data
+      - ${STORAGE_PATH:-files}:/data
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
 volumes:
   dbdata:
