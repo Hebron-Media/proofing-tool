@@ -20,7 +20,7 @@ authRoutes.post('/auth/login', async (req, res) => {
     return res.status(401).json({ error: 'Email or password is incorrect' });
   }
   const { password_hash: _ignored, ...user } = row;
-  setSession(res, user);
+  setSession(req, res, user);
   res.json({ user });
 });
 
@@ -150,7 +150,7 @@ authRoutes.post('/share/:token/enter', async (req, res) => {
     [link.proof_id, guest!.id, link.role],
   );
   const daysLeft = Math.max(1, Math.ceil((new Date(link.expires_at).getTime() - Date.now()) / 86400000));
-  setSession(res, guest!, Math.min(daysLeft, 30));
+  setSession(req, res, guest!, Math.min(daysLeft, 30));
   await logActivity(link.proof_id, guest!.id, 'opened review link', link.email);
   res.json({ user: guest, proof_id: link.proof_id });
 });

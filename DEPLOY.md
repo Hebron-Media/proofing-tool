@@ -51,11 +51,11 @@ Set at least:
 ```bash
 docker compose up -d --build      # first build takes 5–10 minutes
 docker compose ps                 # app and db should be "running"/"healthy"
-curl -s http://127.0.0.1:8080/api/health    # → {"ok":true}
+curl -s http://127.0.0.1:3090/api/health    # → {"ok":true}
 ```
 
-The app listens on port 8080. Keep it private and put a web server with HTTPS in front of it.
-To bind it to localhost only, change `'8080:8080'` to `'127.0.0.1:8080:8080'` in `docker-compose.yml`.
+The app listens on `127.0.0.1:3090` (set by `APP_PORT` in `.env`), so it is only reachable from the server itself. Put a web server with HTTPS in front of it (step 5).
+If that port is taken, change `APP_PORT` and use the same port in step 5.
 
 ## 5. HTTPS in front of the app
 
@@ -70,7 +70,7 @@ proofing.example.com {
     request_body {
         max_size 350MB
     }
-    reverse_proxy 127.0.0.1:8080
+    reverse_proxy 127.0.0.1:3090
 }
 EOF
 systemctl reload caddy
@@ -85,7 +85,7 @@ server {
     server_name proofing.example.com;
     client_max_body_size 350m;
     location / {
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://127.0.0.1:3090;   # your APP_PORT
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -99,7 +99,23 @@ apt-get install -y certbot python3-certbot-nginx
 certbot --nginx -d proofing.example.com
 ```
 
-(If the server uses Apache instead, create the equivalent virtual host with `ProxyPass / http://127.0.0.1:8080/`.)
+If the server uses Apache instead (`apache2ctl -S` shows it):
+
+```bash
+a2enmod proxy proxy_http headers ssl
+cat > /etc/apache2/sites-available/proofing.conf <<'CONF'
+<VirtualHost *:80>
+    ServerName proofing.example.com
+    ProxyPreserveHost On
+    ProxyPass / http://127.0.0.1:3090/
+    ProxyPassReverse / http://127.0.0.1:3090/
+    RequestHeader set X-Forwarded-Proto "https" env=HTTPS
+    LimitRequestBody 0
+</VirtualHost>
+CONF
+a2ensite proofing && systemctl reload apache2
+apt-get install -y certbot python3-certbot-apache && certbot --apache -d proofing.example.com
+```
 
 ## 6. Firewall
 
@@ -110,7 +126,7 @@ or with ufw:
 ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw enable
 ```
 
-Note: Docker can bypass ufw for published ports. Binding the app to `127.0.0.1:8080` (step 4) avoids exposing it.
+The app is bound to `127.0.0.1`, so Docker does not expose it publicly even though Docker can bypass ufw.
 
 ## 7. Check
 
@@ -126,10 +142,26 @@ cd /opt/proofing-tool && git pull && docker compose up -d --build
 ## Backups
 
 - Database: `docker compose exec db pg_dump -U proofing proofing | gzip > /root/proofing-$(date +%F).sql.gz`
-- Files: the `files` Docker volume (`docker volume inspect proofing-tool_files` shows its path)
+- Files: the `files` Docker volume (`docker volume inspect proofing-tool_files` shows its path), or the folder set in `STORAGE_PATH`
 - Turn on Hostinger's weekly VPS backups in hPanel as well.
 
 ## Troubleshooting
+
+### Common errors and fixes
+
+| Error you see | Cause | Fix |
+| --- | --- | --- |
+| `Vite requires Node.js version 20.19+`, `Unsupported engine`, or syntax errors during `npm run build` | Ubuntu's own `apt install nodejs` gives Node 18, which is too old | Use the Docker setup (recommended), or install Node 22 from NodeSource: `curl -fsSL https://deb.nodesource.com/setup_22.x -o ns.sh && bash ns.sh && apt-get install -y nodejs` |
+| `Could not connect to PostgreSQL` / `ECONNREFUSED 5432` | No PostgreSQL, or the app was pointed at Magento's MySQL | The app needs **PostgreSQL** (MySQL is not supported). The Docker setup includes it. |
+| `Bind for 127.0.0.1:3090 failed: port is already allocated` | Another program uses that port | Set a free `APP_PORT` in `.env`, run `docker compose up -d`, and point the web server at it |
+| Sign-in shows "Cross-site request blocked" | `PUBLIC_URL` does not match the address in the browser | Set `PUBLIC_URL` to exactly what users type (e.g. `https://proofing.example.com`), then `docker compose up -d` |
+| Sign-in seems to work but you land back on the login page | Older version, tested over plain `http://` with `SECURE_COOKIES=true` | Fixed in the current version (`git pull`, then rebuild). Serve over HTTPS for real use. |
+| `soffice` not found, or Word uploads show "could not be processed" | LibreOffice missing (only when running without Docker) | `apt-get install -y libreoffice-writer-nogui poppler-utils fonts-liberation fonts-dejavu` |
+| `E: Unable to locate package ...` during `docker compose build` | Temporary Debian mirror problem | Run the build again; if it persists, remove the failing font package from the `Dockerfile` |
+| `413 Request Entity Too Large` on upload | Web server upload limit | `client_max_body_size 350m;` (nginx) or `LimitRequestBody 0` (Apache) |
+| Emails not sent | SMTP not set, or wrong port | Hostinger mail: `SMTP_HOST=smtp.hostinger.com`, `SMTP_PORT=465`, the full email address as `SMTP_USER` |
+
+### Other checks
 
 | Problem | Check |
 | --- | --- |

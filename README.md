@@ -31,7 +31,7 @@ docker compose up -d --build
 ```
 
 Open `PUBLIC_URL`, sign in with `ADMIN_EMAIL` / `ADMIN_PASSWORD`, then add users under **Users**.
-Put the app behind your company's HTTPS reverse proxy or load balancer (port 8080). **Step-by-step VPS guide: [DEPLOY.md](DEPLOY.md).**
+Put the app behind your company's HTTPS reverse proxy or load balancer (it listens on 127.0.0.1, port `APP_PORT`, default 3090). **Step-by-step VPS guide: [DEPLOY.md](DEPLOY.md).**
 
 Data lives in two Docker volumes: `dbdata` (PostgreSQL) and `files` (uploaded files and rendered pages). Back up both.
 

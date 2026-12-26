@@ -5,6 +5,7 @@ const transport = config.smtp
   ? nodemailer.createTransport({
       host: config.smtp.host,
       port: config.smtp.port,
+      secure: config.smtp.port === 465, // 465 = SSL/TLS, 587 = STARTTLS
       auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.pass } : undefined,
     })
   : null;

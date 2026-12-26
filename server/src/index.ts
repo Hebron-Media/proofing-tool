@@ -1,6 +1,7 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
@@ -24,11 +25,25 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Basic CSRF protection: state-changing API calls must come from this site (JSON or same-origin form).
+// Basic CSRF protection: state-changing API calls must come from this site.
+// Behind a reverse proxy the Host header may be the internal address (e.g. 127.0.0.1:8080),
+// so the browser's Origin is also accepted when it matches X-Forwarded-Host or PUBLIC_URL.
+const publicHost = new URL(config.publicUrl).host;
 app.use('/api', (req, res, next) => {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const origin = req.get('origin');
-  if (origin && new URL(origin).host !== req.get('host')) return res.status(403).json({ error: 'Cross-site request blocked' });
+  if (!origin) return next();
+  let originHost = '';
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return res.status(403).json({ error: 'Cross-site request blocked' });
+  }
+  const allowed = [req.get('host'), req.get('x-forwarded-host')?.split(',')[0]?.trim(), publicHost];
+  if (!allowed.includes(originHost)) {
+    console.warn(`Blocked request from origin ${origin}. If this is your own site, set PUBLIC_URL=${origin}`);
+    return res.status(403).json({ error: 'Cross-site request blocked. Check that PUBLIC_URL matches the address in the browser.' });
+  }
   next();
 });
 
@@ -51,6 +66,29 @@ if (fs.existsSync(webDist)) {
   app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
 }
 
+// Fail early with a clear message instead of failing on the first upload.
+const [major, minor] = process.versions.node.split('.').map(Number);
+if (major! < 20 || (major === 20 && minor! < 19) || (major === 22 && minor! < 12)) {
+  console.error(`Node.js ${process.versions.node} is too old. Use Node.js 22.12 or newer (or the Docker setup).`);
+  process.exit(1);
+}
+for (const [bin, args, purpose] of [
+  [config.sofficePath, ['--version'], 'Word conversion (install LibreOffice)'],
+  [config.pdftoppmPath, ['-v'], 'PDF page rendering (install poppler-utils)'],
+] as const) {
+  try {
+    execFileSync(bin, args, { stdio: 'ignore', timeout: 60_000 });
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') console.error(`WARNING: "${bin}" was not found. It is needed for ${purpose}. Uploads of that type will fail.`);
+  }
+}
+
 fs.mkdirSync(path.join(config.storageDir, 'tmp'), { recursive: true });
-await migrate();
+try {
+  await migrate();
+} catch (err: any) {
+  console.error(`Could not connect to PostgreSQL at DATABASE_URL (${config.databaseUrl.replace(/:[^:@/]+@/, ':****@')}).`);
+  console.error('This app needs PostgreSQL 14+ (MySQL is not supported). Error:', err?.message ?? err);
+  process.exit(1);
+}
 app.listen(config.port, () => console.log(`Proofing tool running on ${config.publicUrl} (port ${config.port})`));

@@ -22,12 +22,14 @@ declare global {
 
 const COOKIE = 'proof_session';
 
-export function setSession(res: Response, user: User, days = 7) {
+export function setSession(req: Request, res: Response, user: User, days = 7) {
   const token = jwt.sign({ uid: user.id }, config.jwtSecret, { expiresIn: `${days}d` });
   res.cookie(COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: config.secureCookies,
+    // A "Secure" cookie is dropped by browsers on plain http, which makes sign-in silently fail.
+    // So mark it Secure only when the request really came over HTTPS (directly or via the proxy's X-Forwarded-Proto).
+    secure: config.secureCookies && req.secure,
     maxAge: days * 24 * 3600 * 1000,
   });
 }
